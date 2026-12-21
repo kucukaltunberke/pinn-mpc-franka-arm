@@ -33,6 +33,7 @@ run_job drm_2link_lbfgs_only \
     --w-data 1.0 \
     --w-phys 1.0 \
     --lbfgs-steps 5000 \
+    --lbfgs-tol 1e-12 \
     --log-freq 200 \
     --device cuda
 

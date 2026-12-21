@@ -17,6 +17,7 @@ def build_dynamics(cfg: PINNConfig):
             urdf_path=urdf_path,
             drm_repo_path=cfg.drm_repo_path,
             device=cfg.device,
+            dtype=cfg.torch_dtype,
             include_gravity=True,
             use_damping=True,
         )

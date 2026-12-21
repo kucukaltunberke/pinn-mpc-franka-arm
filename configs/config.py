@@ -58,8 +58,8 @@ class PINNConfig:
 
     @property
     def torch_dtype(self) -> torch.dtype:
-        """DRM stores URDF tensors as float32; analytical backends use float64 like PINNs-based-MPC."""
-        return torch.float32 if self.dynamics_name.startswith("drm") else torch.float64
+        """Use float64 across all backends (matching PINNs-based-MPC for stable L-BFGS)."""
+        return torch.float64
 
     def default_bounds(self) -> Tuple[np.ndarray, np.ndarray]:
         """Return (lb, ub) input bounds matching the selected 2-DoF dynamics backend."""
