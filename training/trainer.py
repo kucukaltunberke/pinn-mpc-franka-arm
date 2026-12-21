@@ -92,18 +92,28 @@ def train_pinn(
                     _save_checkpoint(model, os.path.join(run_dir, "mid.pt"))
                     mid_saved = True
 
-        # Phase 2: L-BFGS (mirrors L-BFGS training in PINNs-based-MPC)
+        # Phase 2: L-BFGS (native multi-iter call; avoids max_iter=1 line-search stalls & halves evals)
         if cfg.optimizer in ("lbfgs", "adam_lbfgs") and cfg.lbfgs_steps > 0:
+            tol_change = cfg.lbfgs_tol if cfg.lbfgs_tol > 0.0 else 1e-15
             opt_lbfgs = torch.optim.LBFGS(
                 model.parameters(),
                 lr=cfg.lbfgs_lr,
-                max_iter=1,
+                max_iter=cfg.lbfgs_steps,
+                max_eval=int(cfg.lbfgs_steps * 1.25),
+                tolerance_grad=1e-9,
+                tolerance_change=tol_change,
                 history_size=50,
                 line_search_fn="strong_wolfe",
             )
+            step_offset = global_step
+            lbfgs_evals = [0]
+            last_logged_eval = [0]
             last_losses = {}
 
             def closure():
+                nonlocal mid_saved
+                lbfgs_evals[0] += 1
+                eval_k = lbfgs_evals[0]
                 opt_lbfgs.zero_grad()
                 L_total, L_data, L_phys = compute_total_loss(
                     model, dynamics, X_data, Y_data, X_phys, cfg.w_data, cfg.w_phys
@@ -112,43 +122,43 @@ def train_pinn(
                 last_losses["total"] = float(L_total.item())
                 last_losses["data"] = float(L_data.item())
                 last_losses["phys"] = float(L_phys.item())
-                return L_total
 
-            prev_loss = None
-            stall_count = 0
-            for k in range(1, cfg.lbfgs_steps + 1):
-                global_step += 1
-                opt_lbfgs.step(closure)
-
-                if k == 1 or k % cfg.log_freq == 0 or k == cfg.lbfgs_steps:
-                    history["step"].append(global_step)
+                curr_step = step_offset + eval_k
+                if eval_k == 1 or eval_k % cfg.log_freq == 0:
+                    last_logged_eval[0] = eval_k
+                    history["step"].append(curr_step)
                     history["round"].append(round_idx)
                     history["phase"].append("lbfgs")
                     history["L_total"].append(last_losses["total"])
                     history["L_data"].append(last_losses["data"])
                     history["L_phys"].append(last_losses["phys"])
                     print(
-                        f"[r{round_idx} lbfgs {global_step:4d}/{total_steps}] "
+                        f"[r{round_idx} lbfgs eval {eval_k:6d} (step {curr_step}/{total_steps})] "
                         f"L_total={last_losses['total']:.4e} | "
                         f"L_data={last_losses['data']:.4e} | "
                         f"L_phys={last_losses['phys']:.4e}"
                     )
 
-                if cfg.save_checkpoints and not mid_saved and global_step >= mid_step:
+                if cfg.save_checkpoints and not mid_saved and curr_step >= mid_step:
                     _save_checkpoint(model, os.path.join(run_dir, "mid.pt"))
                     mid_saved = True
+                return L_total
 
-                # Optional early stopping matching custom_lbfgs tolFun behavior
-                if cfg.lbfgs_tol > 0.0:
-                    curr_loss = last_losses["total"]
-                    if prev_loss is not None and abs(curr_loss - prev_loss) <= cfg.lbfgs_tol:
-                        stall_count += 1
-                    else:
-                        stall_count = 0
-                    prev_loss = curr_loss
-                    if stall_count >= 20:
-                        print(f"[r{round_idx} lbfgs] Early stop at step {k}: |dL| <= {cfg.lbfgs_tol:.1e} for 20 steps.")
-                        break
+            opt_lbfgs.step(closure)
+            global_step = step_offset + lbfgs_evals[0]
+            if lbfgs_evals[0] != last_logged_eval[0] and last_losses:
+                history["step"].append(global_step)
+                history["round"].append(round_idx)
+                history["phase"].append("lbfgs")
+                history["L_total"].append(last_losses["total"])
+                history["L_data"].append(last_losses["data"])
+                history["L_phys"].append(last_losses["phys"])
+                print(
+                    f"[r{round_idx} lbfgs end  {lbfgs_evals[0]:6d} (step {global_step}/{total_steps})] "
+                    f"L_total={last_losses['total']:.4e} | "
+                    f"L_data={last_losses['data']:.4e} | "
+                    f"L_phys={last_losses['phys']:.4e}"
+                )
 
     elapsed = time.perf_counter() - t_start
     if cfg.save_checkpoints:
