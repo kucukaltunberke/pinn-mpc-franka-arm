@@ -1,0 +1,11 @@
+# Excluded per user request
+docs/
+CODE_MAPPING.md
+
+# Python & training artifacts
+__pycache__/
+*.py[cod]
+outputs/
+.venv/
+*.egg-info/
+.DS_Store
