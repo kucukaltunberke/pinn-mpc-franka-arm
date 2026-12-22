@@ -45,6 +45,7 @@ def parse_args():
     parser.add_argument("--log-freq", type=int, default=defaults.log_freq)
     parser.add_argument("--seed", type=int, default=defaults.seed)
     parser.add_argument("--device", choices=["cpu", "cuda"], default=defaults.device)
+    parser.add_argument("--dtype", choices=["float32", "float64"], default=defaults.dtype)
     parser.add_argument("--run-name", type=str, default=None, help="Subfolder name under outputs/.")
     return parser.parse_args()
 
@@ -69,6 +70,7 @@ def main():
         log_freq=args.log_freq,
         seed=args.seed,
         device=device,
+        dtype=args.dtype,
     )
 
     np.random.seed(cfg.seed)

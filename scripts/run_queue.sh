@@ -23,8 +23,8 @@ run_job() {
     echo "[$(date '+%Y-%m-%d %H:%M:%S')] Finished job: ${name} (exit=${status})"
 }
 
-# 1) Same parameters as previous drm_2link run, but L-BFGS only (no Adam)
-run_job drm_2link_lbfgs_only \
+# Pure L-BFGS on drm_2link in float64 with lbfgs-tol=0.0 (no premature float32 stall)
+run_job drm_2link_paper_float64 \
     --dynamics drm_2link \
     --optimizer lbfgs \
     --n-train 2 \
@@ -32,41 +32,10 @@ run_job drm_2link_lbfgs_only \
     --n-phys 20000 \
     --w-data 1.0 \
     --w-phys 1.0 \
-    --lbfgs-steps 5000 \
-    --lbfgs-tol 1e-12 \
-    --log-freq 200 \
-    --device cuda
-
-# 2) Same drm_2link parameters, Adam warm-up ONLY on round 1 (round 2 uses L-BFGS only)
-run_job drm_2link_adam_round1_only \
-    --dynamics drm_2link \
-    --optimizer adam_lbfgs \
-    --adam-first-round-only \
-    --n-train 2 \
-    --n-data 100 \
-    --n-phys 20000 \
-    --w-data 1.0 \
-    --w-phys 1.0 \
-    --adam-epochs 2000 \
-    --lbfgs-steps 5000 \
-    --lr 1e-3 \
-    --log-freq 200 \
-    --device cuda
-
-# 3) Paper training schedule applied to drm_2link (comparing paper L-BFGS setup on URDF 2-link):
-#    pure L-BFGS, N_train=2, N_data=100, N_phys=20000, up to 500,000 steps per round
-#    with tolFun-style early stopping (1e-12) so converged rounds advance cleanly.
-run_job drm_2link_comparing_paper \
-    --dynamics drm_2link \
-    --optimizer lbfgs \
-    --n-train 2 \
-    --n-data 100 \
-    --n-phys 20000 \
-    --w-data 1.0 \
-    --w-phys 1.0 \
-    --lbfgs-steps 500000 \
-    --lbfgs-tol 1e-12 \
+    --lbfgs-steps 50000 \
+    --lbfgs-tol 0.0 \
     --log-freq 1000 \
+    --dtype float64 \
     --device cuda
 
 echo "[$(date '+%Y-%m-%d %H:%M:%S')] All queued jobs finished."

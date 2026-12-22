@@ -92,59 +92,77 @@ def train_pinn(
                     _save_checkpoint(model, os.path.join(run_dir, "mid.pt"))
                     mid_saved = True
 
-        # Phase 2: L-BFGS (native multi-iter call; avoids max_iter=1 line-search stalls & halves evals)
+        # Phase 2: L-BFGS (native multi-iter call with fresh-Hessian restarts on line-search stalls)
         if cfg.optimizer in ("lbfgs", "adam_lbfgs") and cfg.lbfgs_steps > 0:
-            tol_change = cfg.lbfgs_tol if cfg.lbfgs_tol > 0.0 else 1e-15
-            opt_lbfgs = torch.optim.LBFGS(
-                model.parameters(),
-                lr=cfg.lbfgs_lr,
-                max_iter=cfg.lbfgs_steps,
-                max_eval=int(cfg.lbfgs_steps * 1.25),
-                tolerance_grad=1e-9,
-                tolerance_change=tol_change,
-                history_size=50,
-                line_search_fn="strong_wolfe",
-            )
+            tol_grad = 1e-12 if cfg.torch_dtype == torch.float64 else 1e-7
             step_offset = global_step
             lbfgs_evals = [0]
             last_logged_eval = [0]
             last_losses = {}
+            remaining_iters = cfg.lbfgs_steps
+            max_restarts = 10
+            prev_restart_loss = float("inf")
 
-            def closure():
-                nonlocal mid_saved
-                lbfgs_evals[0] += 1
-                eval_k = lbfgs_evals[0]
-                opt_lbfgs.zero_grad()
-                L_total, L_data, L_phys = compute_total_loss(
-                    model, dynamics, X_data, Y_data, X_phys, cfg.w_data, cfg.w_phys
+            for restart_idx in range(max_restarts + 1):
+                if remaining_iters <= 0:
+                    break
+                opt_lbfgs = torch.optim.LBFGS(
+                    model.parameters(),
+                    lr=cfg.lbfgs_lr,
+                    max_iter=remaining_iters,
+                    max_eval=int(remaining_iters * 1.25),
+                    tolerance_grad=tol_grad,
+                    tolerance_change=cfg.lbfgs_tol,
+                    history_size=50,
+                    line_search_fn="strong_wolfe",
                 )
-                L_total.backward()
-                last_losses["total"] = float(L_total.item())
-                last_losses["data"] = float(L_data.item())
-                last_losses["phys"] = float(L_phys.item())
+                evals_before = lbfgs_evals[0]
 
-                curr_step = step_offset + eval_k
-                if eval_k == 1 or eval_k % cfg.log_freq == 0:
-                    last_logged_eval[0] = eval_k
-                    history["step"].append(curr_step)
-                    history["round"].append(round_idx)
-                    history["phase"].append("lbfgs")
-                    history["L_total"].append(last_losses["total"])
-                    history["L_data"].append(last_losses["data"])
-                    history["L_phys"].append(last_losses["phys"])
-                    print(
-                        f"[r{round_idx} lbfgs eval {eval_k:6d} (step {curr_step}/{total_steps})] "
-                        f"L_total={last_losses['total']:.4e} | "
-                        f"L_data={last_losses['data']:.4e} | "
-                        f"L_phys={last_losses['phys']:.4e}"
+                def closure():
+                    nonlocal mid_saved
+                    lbfgs_evals[0] += 1
+                    eval_k = lbfgs_evals[0]
+                    opt_lbfgs.zero_grad()
+                    L_total, L_data, L_phys = compute_total_loss(
+                        model, dynamics, X_data, Y_data, X_phys, cfg.w_data, cfg.w_phys
                     )
+                    L_total.backward()
+                    last_losses["total"] = float(L_total.item())
+                    last_losses["data"] = float(L_data.item())
+                    last_losses["phys"] = float(L_phys.item())
 
-                if cfg.save_checkpoints and not mid_saved and curr_step >= mid_step:
-                    _save_checkpoint(model, os.path.join(run_dir, "mid.pt"))
-                    mid_saved = True
-                return L_total
+                    curr_step = step_offset + eval_k
+                    if eval_k == 1 or eval_k % cfg.log_freq == 0:
+                        last_logged_eval[0] = eval_k
+                        history["step"].append(curr_step)
+                        history["round"].append(round_idx)
+                        history["phase"].append("lbfgs")
+                        history["L_total"].append(last_losses["total"])
+                        history["L_data"].append(last_losses["data"])
+                        history["L_phys"].append(last_losses["phys"])
+                        print(
+                            f"[r{round_idx} lbfgs eval {eval_k:6d} (step {curr_step}/{total_steps})] "
+                            f"L_total={last_losses['total']:.4e} | "
+                            f"L_data={last_losses['data']:.4e} | "
+                            f"L_phys={last_losses['phys']:.4e}"
+                        )
 
-            opt_lbfgs.step(closure)
+                    if cfg.save_checkpoints and not mid_saved and curr_step >= mid_step:
+                        _save_checkpoint(model, os.path.join(run_dir, "mid.pt"))
+                        mid_saved = True
+                    return L_total
+
+                opt_lbfgs.step(closure)
+                evals_used = lbfgs_evals[0] - evals_before
+                remaining_iters -= evals_used
+                curr_loss = last_losses.get("total", float("inf"))
+
+                # Stop if we finished the budget or a fresh Hessian restart made no progress
+                if remaining_iters <= 0 or curr_loss >= prev_restart_loss - max(cfg.lbfgs_tol, 1e-12):
+                    break
+                prev_restart_loss = curr_loss
+                print(f"[r{round_idx} lbfgs] Restarting fresh Hessian ({restart_idx + 1}/{max_restarts}) at eval {lbfgs_evals[0]}, L={curr_loss:.4e}")
+
             global_step = step_offset + lbfgs_evals[0]
             if lbfgs_evals[0] != last_logged_eval[0] and last_losses:
                 history["step"].append(global_step)

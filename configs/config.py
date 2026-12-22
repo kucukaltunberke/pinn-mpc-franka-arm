@@ -41,10 +41,11 @@ class PINNConfig:
     lbfgs_lr: float = 1.0
     lbfgs_tol: float = 0.0  # Early-stop L-BFGS when |dL| <= lbfgs_tol for 20 steps (0 disables)
 
-    # Logging, reproducibility, and outputs
+    # Logging, reproducibility, precision, and outputs
     log_freq: int = 200
     seed: int = 42
     device: str = "cuda"
+    dtype: str = "float64"  # "float64" (best L-BFGS convergence; fast on A100/CPU) or "float32" (fast on T4/3060)
     save_checkpoints: bool = True
 
     # Existing workspace resource paths
@@ -58,8 +59,8 @@ class PINNConfig:
 
     @property
     def torch_dtype(self) -> torch.dtype:
-        """Use float64 across all backends (matching PINNs-based-MPC for stable L-BFGS)."""
-        return torch.float64
+        """Return torch.float32 or torch.float64 based on cfg.dtype."""
+        return torch.float64 if self.dtype == "float64" else torch.float32
 
     def default_bounds(self) -> Tuple[np.ndarray, np.ndarray]:
         """Return (lb, ub) input bounds matching the selected 2-DoF dynamics backend."""
